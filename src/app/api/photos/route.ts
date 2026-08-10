@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { PhotoError, parseDataUrl, storePhoto } from "@/lib/photos";
+import { PhotoError, normalizeOrientation, parseDataUrl, storePhoto } from "@/lib/photos";
 
 export const runtime = "nodejs";
 
@@ -16,8 +16,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { mime, base64 } = parseDataUrl(body.dataUrl);
-    const id = await storePhoto(mime, base64);
+    const parsed = parseDataUrl(body.dataUrl);
+    const upright = await normalizeOrientation(parsed.mime, parsed.base64);
+    const id = await storePhoto(upright.mime, upright.base64);
     return NextResponse.json({ id }, { status: 201 });
   } catch (error) {
     if (error instanceof PhotoError) {

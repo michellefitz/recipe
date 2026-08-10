@@ -32,6 +32,9 @@ export default async function HomePage() {
               ? `${count} ${count === 1 ? "recipe" : "recipes"}`
               : "Things worth cooking twice"}
           </span>
+          <Link href="/books" className="link-quiet">
+            The shelf
+          </Link>
         </div>
       </header>
 

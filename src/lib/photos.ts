@@ -44,6 +44,57 @@ export async function storePhoto(mime: string, base64: string): Promise<string> 
   return (rows as { id: string }[])[0].id;
 }
 
+/**
+ * Reads a stored photo back as base64 — how the extraction routes get at
+ * pictures the phone uploaded a moment earlier, rather than having them posted
+ * a second time inside a much larger request.
+ */
+export async function loadPhotos(
+  ids: string[],
+): Promise<{ id: string; mime: string; base64: string }[]> {
+  if (ids.length === 0) return [];
+  const db = sql();
+  const rows = (await db.query(
+    `SELECT id, mime, data FROM photos WHERE id = ANY($1::uuid[])`,
+    [ids],
+  )) as { id: string; mime: string; data: string }[];
+
+  // ANY() doesn't preserve the order you asked in, and the order is meaningful:
+  // it's the order the pages were photographed in.
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids
+    .map((id) => byId.get(id))
+    .filter((row): row is { id: string; mime: string; data: string } => row !== undefined)
+    .map((row) => ({ id: row.id, mime: row.mime, base64: row.data }));
+}
+
+/**
+ * Applies any EXIF orientation and re-encodes, so what gets stored is what you
+ * saw in the viewfinder. Phones record a landscape shot as a portrait frame
+ * plus "turn this on the way out", and not everything downstream of us honours
+ * that tag — baking the rotation in is what stops a landscape page arriving
+ * on its side.
+ */
+export async function normalizeOrientation(
+  mime: string,
+  base64: string,
+): Promise<{ mime: string; base64: string }> {
+  try {
+    const bytes = Buffer.from(base64, "base64");
+    const image = sharp(bytes);
+    const { orientation } = await image.metadata();
+
+    // Nothing to correct, and no reason to spend a re-encode on it.
+    if (!orientation || orientation === 1) return { mime, base64 };
+
+    const upright = await image.rotate().jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+    return { mime: "image/jpeg", base64: upright.toString("base64") };
+  } catch {
+    // An image sharp can't parse is still an image the browser rendered.
+    return { mime, base64 };
+  }
+}
+
 const REMOTE_TIMEOUT_MS = 12_000;
 const MAX_REMOTE_BYTES = 12_000_000;
 /** Wide enough for a detail page on a 3x phone, small enough to store many. */

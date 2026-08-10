@@ -16,6 +16,21 @@ export type MethodGroup = {
 /** Where a recipe came from. `manual` means you typed it in yourself. */
 export type SourceType = "book" | "url" | "social" | "manual";
 
+/**
+ * A cookbook on the shelf. Its own row rather than a string copied onto every
+ * recipe, so it can carry a cover photograph and answer "what have I cooked
+ * out of this one".
+ */
+export type Book = {
+  id: string;
+  title: string;
+  author: string | null;
+  cover_photo_id: string | null;
+  created_at: string;
+  /** How many recipes in the log came from it. Filled in by listing queries. */
+  recipe_count?: number;
+};
+
 export type Recipe = {
   id: string;
   title: string;
@@ -37,6 +52,9 @@ export type Recipe = {
   updated_at: string;
   /** Every image, main first. Empty when the recipe has no pictures. */
   photo_ids: string[];
+  /** Set when the recipe came out of a book on the shelf. */
+  book_id: string | null;
+  book: Book | null;
 };
 
 /**
@@ -65,6 +83,7 @@ export type RecipeInput = {
   tags?: string[];
   cooked_on?: string | null;
   photo_ids?: string[];
+  book_id?: string | null;
 };
 
 /**

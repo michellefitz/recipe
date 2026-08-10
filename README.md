@@ -13,12 +13,16 @@ Built for one person. No accounts, no feed, no ratings from anyone else.
 
 ## What it does today
 
-- **Photograph a page from a book** — one page or a spread — and have the title,
-  ingredients, method, servings and timings transcribed for you, along with the
-  book and page number if they're printed on the page. Claude also finds the
-  photograph of the finished dish and proposes a crop, which you can drag and
-  resize before accepting. The page photos are kept too, so you can always check
-  the transcription against the original.
+- **Photograph a book** — up to six pages, read together as one recipe, so a
+  recipe that runs over a spread and onto the next page comes through whole.
+  Title, ingredients, method, servings and timings are transcribed, along with
+  the page number. Claude also finds the photograph of the finished dish and
+  proposes a crop, which you can drag and resize before accepting. Any page that
+  came out on its side can be turned before it's read. The page photos are kept
+  too, so you can always check the transcription against the original.
+- **Books are on a shelf.** Photograph the cover once and every recipe you log
+  from that book lands on it — the recipe page shows which book it came from,
+  and the book's page shows everything you've cooked out of it.
 - **Paste a link** from a recipe site and have the same thing filled in. Sites
   that publish `schema.org/Recipe` markup — most of them do — are read directly
   from that markup, which costs no API call and is more accurate than reading
@@ -116,6 +120,19 @@ A few decisions worth knowing about:
 
 - **Your API key never reaches the browser.** Reading happens in route handlers;
   the phone only ever posts an image, a URL or some text and gets JSON back.
+- **Pages are stored before they're read, not after.** A slow or failed
+  transcription can't lose the photographs you just took, and each upload is its
+  own small request rather than six pages inside one body — which is what used to
+  cap how many pages you could send at once.
+- **Orientation is baked in on upload.** Phones record a landscape shot as a
+  portrait frame plus an EXIF "turn this on the way out" tag, and not everything
+  downstream honours it. The rotation is applied to the pixels when the photo is
+  stored, and there's a Turn control on every picture for the cases that still
+  come out sideways.
+- **Turning a picture writes a new one.** Photo bytes never changing under a
+  given id is what lets the browser and the service worker cache them forever;
+  rotating in place would serve everyone the old orientation until those caches
+  expired. Turn four times and you're back where you started.
 - **Photos are downscaled in the browser** to 2000px before upload. That's more
   than a wine label would need, because a cookbook page is dense — small type,
   two columns, sometimes a whole spread — and the transcription is only as good
@@ -150,24 +167,28 @@ src/
     page.tsx              the book — grid, search, tag filter
     add/                  capture → read → crop → form
     recipe/[id]/          one recipe, and its edit form
+    books/, book/[id]/    the shelf, and everything cooked from one book
     login/                passcode gate
     api/
       extract/photo/      Claude reads photographed pages, and finds the dish
       extract/url/        schema.org first, Claude on the page text otherwise
       extract/text/       Claude reads a pasted caption
-      photos/             upload and serve pictures
+      photos/             upload, serve, and turn pictures
+      books/              the shelf
       recipes/            CRUD
       auth/               login and lock
   components/
     AddRecipeFlow.tsx     the capture flow and its fallbacks
     CropAdjuster.tsx      drag and resize the proposed crop
     RecipeForm.tsx        one form, shared by add and edit
+    BookPicker.tsx        pick a book off the shelf, or add one with its cover
     RecipeBody.tsx        tickable ingredients and steps
     ImageCarousel.tsx     scroll-snap picture strip
   lib/
     extract.ts            the shared prompt, schema and Claude call
     fetch-page.ts         fetching, schema.org parsing, image discovery
     recipes.ts            queries and input validation
+    books.ts              the shelf, and matching a book you've logged before
     photos.ts             storing uploads and remote pictures
     image.ts              browser-side downscaling
     taxonomy.ts           source types and tags
@@ -180,13 +201,16 @@ scripts/
 
 ## Where this goes next
 
-1. **A "what can I cook?" view.** The ingredients are already stored as lines
+1. **Favourites per book.** The shelf knows which recipes came from which book;
+   marking a few per book as the ones worth going back to is a small addition on
+   top of the tags that already exist.
+2. **A "what can I cook?" view.** The ingredients are already stored as lines
    per recipe; parsing quantities out of them would let the book answer "what
    can I make with what's in the fridge".
-2. **Cook mode** — keep the screen awake, one step at a time, big type.
-3. **Scaling.** Servings is free text today. Parsed quantities would let a
+3. **Cook mode** — keep the screen awake, one step at a time, big type.
+4. **Scaling.** Servings is free text today. Parsed quantities would let a
    recipe be doubled or halved in place.
-4. **Server-side search.** The `recipes` table already carries a generated
+5. **Server-side search.** The `recipes` table already carries a generated
    `tsvector` and a GIN index, and `GET /api/recipes?q=` uses it. The list page
    currently filters on the client instead, which is instant and works well for
    a personal collection; the server path is there for when it isn't.

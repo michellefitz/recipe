@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
+import BookPicker from "@/components/BookPicker";
 import CropAdjuster from "@/components/CropAdjuster";
 import RecipeForm from "@/components/RecipeForm";
-import { fileToCompressedDataUrl, type PreparedImage } from "@/lib/image";
+import { fileToCompressedDataUrl, rotateDataUrl, type PreparedImage } from "@/lib/image";
 import type {
+  Book,
   CropBox,
   PhotoReading,
   RecipeReading,
@@ -14,7 +16,10 @@ import type {
   UrlReading,
 } from "@/lib/types";
 
-type Stage = "choose" | "pages" | "link" | "paste" | "reading" | "crop" | "form";
+type Stage = "choose" | "pages" | "link" | "paste" | "reading" | "crop" | "book" | "form";
+
+/** Matches the server's limit — a recipe running over a spread and onto the next page. */
+const MAX_PAGES = 6;
 
 const SOCIAL_HINT =
   /instagram\.com|tiktok\.com|facebook\.com|threads\.(net|com)|(^|\.)x\.com|twitter\.com|pinterest\.|reddit\.com|youtube\.com|youtu\.be/i;
@@ -41,7 +46,8 @@ async function uploadPhoto(dataUrl: string): Promise<string | null> {
 }
 
 export default function AddRecipeFlow() {
-  const pageInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const libraryInput = useRef<HTMLInputElement>(null);
   const shotInput = useRef<HTMLInputElement>(null);
 
   const [stage, setStage] = useState<Stage>("choose");
@@ -53,6 +59,7 @@ export default function AddRecipeFlow() {
   const [photoIds, setPhotoIds] = useState<string[]>([]);
   const [sourceType, setSourceType] = useState<SourceType>("manual");
   const [sourceUrl, setSourceUrl] = useState("");
+  const [book, setBook] = useState<Book | null>(null);
 
   const [crop, setCrop] = useState<{ image: PreparedImage; box: CropBox } | null>(null);
   const [linkValue, setLinkValue] = useState("");
@@ -70,32 +77,59 @@ export default function AddRecipeFlow() {
 
     setNotice(null);
     try {
-      const prepared = await Promise.all(files.slice(0, 4).map(fileToCompressedDataUrl));
-      setPages((current) => [...current, ...prepared].slice(0, 4));
+      const prepared = await Promise.all(files.map(fileToCompressedDataUrl));
+      setPages((current) => [...current, ...prepared].slice(0, MAX_PAGES));
       setStage("pages");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Couldn't read that photo.");
     }
   }
 
+  async function turnPage(index: number) {
+    const page = pages[index];
+    if (!page) return;
+    try {
+      const turned = await rotateDataUrl(page);
+      setPages((current) => current.map((entry, i) => (i === index ? turned : entry)));
+    } catch {
+      setNotice("Couldn't turn that photo.");
+    }
+  }
+
+  /**
+   * Pages are stored before they're read, not after. It means a failed or slow
+   * reading can never lose the photographs you just took, and it keeps each
+   * upload its own small request rather than posting six pages inside one
+   * body — which is what put a ceiling on how many pages you could send.
+   */
   async function readPages() {
     if (pages.length === 0) return;
-    setBusyLabel(pages.length > 1 ? "Reading the pages…" : "Reading the page…");
+    setBusyLabel("Saving the pages…");
     setStage("reading");
     setNotice(null);
+
+    const uploaded = await Promise.all(pages.map((page) => uploadPhoto(page.dataUrl)));
+    const pageIds = uploaded.filter((id): id is string => id !== null);
+
+    if (pageIds.length === 0) {
+      setNotice("The pages didn't upload. Check your signal, or type the recipe in below.");
+      setSourceType("book");
+      setStage("form");
+      return;
+    }
+    if (pageIds.length < pages.length) {
+      setNotice(`Only ${pageIds.length} of ${pages.length} pages uploaded — the rest are missing.`);
+    }
+
+    setPhotoIds(pageIds);
+    setBusyLabel(pages.length > 1 ? "Reading the pages…" : "Reading the page…");
 
     let result: PhotoReading | null = null;
     try {
       const response = await fetch("/api/extract/photo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          images: pages.map((page) => ({
-            dataUrl: page.dataUrl,
-            width: page.width,
-            height: page.height,
-          })),
-        }),
+        body: JSON.stringify({ photo_ids: pageIds }),
       });
 
       if (!response.ok) {
@@ -125,37 +159,24 @@ export default function AddRecipeFlow() {
       return;
     }
 
-    await storePagesAndContinue(null);
+    setStage("book");
   }
 
   /**
-   * Uploads the cropped dish (if there is one) and then the pages themselves.
-   * The pages are kept deliberately: the crop is what you see in the book, but
-   * the photograph of the page is the source, and you'll want it when the
-   * transcription turns out to have dropped a line.
+   * The cropped dish goes in front of the page photographs, so it's what the
+   * card shows. The pages stay: the crop is for the book, but the photograph
+   * of the page is the source, and you'll want it when a transcription turns
+   * out to have dropped a line.
    */
-  async function storePagesAndContinue(croppedDataUrl: string | null) {
-    setBusyLabel("Saving the pictures…");
-    setStage("reading");
-
-    const ids: string[] = [];
+  async function acceptCrop(croppedDataUrl: string | null) {
     if (croppedDataUrl) {
+      setBusyLabel("Saving the picture…");
+      setStage("reading");
       const id = await uploadPhoto(croppedDataUrl);
-      if (id) ids.push(id);
+      if (id) setPhotoIds((current) => [id, ...current]);
     }
-
-    const pageIds = await Promise.all(pages.map((page) => uploadPhoto(page.dataUrl)));
-    for (const id of pageIds) if (id) ids.push(id);
-
-    if (ids.length === 0 && pages.length > 0) {
-      setNotice((current) =>
-        current ?? "The pictures didn't upload, but the recipe below is yours to save.",
-      );
-    }
-
-    setPhotoIds(ids);
     setCrop(null);
-    setStage("form");
+    setStage("book");
   }
 
   /* ---------------------------------------------------------------- */
@@ -235,8 +256,8 @@ export default function AddRecipeFlow() {
     event.target.value = "";
     if (files.length === 0) return;
     try {
-      const prepared = await Promise.all(files.slice(0, 4).map(fileToCompressedDataUrl));
-      setShots((current) => [...current, ...prepared].slice(0, 4));
+      const prepared = await Promise.all(files.map(fileToCompressedDataUrl));
+      setShots((current) => [...current, ...prepared].slice(0, MAX_PAGES));
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Couldn't read that screenshot.");
     }
@@ -254,6 +275,15 @@ export default function AddRecipeFlow() {
     setStage("reading");
     setNotice(null);
 
+    let shotIds: string[] = [];
+    if (shots.length > 0) {
+      setBusyLabel("Saving the screenshots…");
+      const uploaded = await Promise.all(shots.map((shot) => uploadPhoto(shot.dataUrl)));
+      shotIds = uploaded.filter((id): id is string => id !== null);
+      setPhotoIds((current) => [...current, ...shotIds]);
+      setBusyLabel("Reading it…");
+    }
+
     let result: RecipeReading | null = null;
     try {
       // A caption is the better source when there is one — it's the text the
@@ -268,13 +298,7 @@ export default function AddRecipeFlow() {
           : await fetch("/api/extract/photo", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                images: shots.map((shot) => ({
-                  dataUrl: shot.dataUrl,
-                  width: shot.width,
-                  height: shot.height,
-                })),
-              }),
+              body: JSON.stringify({ photo_ids: shotIds }),
             });
 
       if (!response.ok) {
@@ -292,13 +316,6 @@ export default function AddRecipeFlow() {
     }
 
     if (result) setReading(result);
-
-    if (shots.length > 0) {
-      setBusyLabel("Saving the pictures…");
-      const ids = await Promise.all(shots.map((shot) => uploadPhoto(shot.dataUrl)));
-      setPhotoIds((current) => [...current, ...ids.filter((id): id is string => id !== null)]);
-    }
-
     setStage("form");
   }
 
@@ -306,13 +323,24 @@ export default function AddRecipeFlow() {
   /* Render                                                            */
   /* ---------------------------------------------------------------- */
 
+  const canAddPages = pages.length < MAX_PAGES;
+
   return (
     <div className="space-y-7">
       <input
-        ref={pageInput}
+        ref={cameraInput}
         type="file"
         accept="image/*"
         capture="environment"
+        className="hidden"
+        onChange={onPagesChosen}
+      />
+      {/* No `capture`, so this opens the photo library — for pages you've
+          already shot, which the camera-only input can't reach. */}
+      <input
+        ref={libraryInput}
+        type="file"
+        accept="image/*"
         multiple
         className="hidden"
         onChange={onPagesChosen}
@@ -337,8 +365,15 @@ export default function AddRecipeFlow() {
           </p>
 
           <div className="mx-auto mt-8 flex max-w-xs flex-col gap-3">
-            <button type="button" className="btn-ink" onClick={() => pageInput.current?.click()}>
+            <button type="button" className="btn-ink" onClick={() => cameraInput.current?.click()}>
               Photograph a book
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => libraryInput.current?.click()}
+            >
+              Choose photos I've taken
             </button>
             <button type="button" className="btn-outline" onClick={() => setStage("link")}>
               Paste a link
@@ -356,30 +391,40 @@ export default function AddRecipeFlow() {
       {stage === "pages" && (
         <div className="border-t border-rule pt-8">
           <p className="eyebrow">
-            {pages.length} {pages.length === 1 ? "page" : "pages"}
+            {pages.length} of {MAX_PAGES} {pages.length === 1 ? "page" : "pages"}
           </p>
           <p className="mt-2 mb-5 text-[0.9375rem] leading-relaxed text-muted">
-            Add the facing page too if the method carries over. The ingredients, method and the
-            picture of the dish all get pulled out.
+            Add every page the recipe runs across — they're read together as one recipe. Turn any
+            that came out on their side.
           </p>
 
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
             {pages.map((page, index) => (
-              <div key={index} className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={page.dataUrl}
-                  alt={`Page ${index + 1}`}
-                  className="aspect-[3/4] w-full bg-tint object-cover"
-                />
+              <div key={`${index}-${page.width}x${page.height}`}>
+                <div className="relative">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={page.dataUrl}
+                    alt={`Page ${index + 1}`}
+                    className="aspect-[3/4] w-full bg-tint object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPages((current) => current.filter((_, i) => i !== index))}
+                    aria-label={`Remove page ${index + 1}`}
+                    className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center
+                      bg-paper/90 text-[0.875rem] leading-none text-ink-soft"
+                  >
+                    ×
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setPages((current) => current.filter((_, i) => i !== index))}
-                  aria-label={`Remove page ${index + 1}`}
-                  className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center
-                    bg-paper/90 text-[0.875rem] leading-none text-ink-soft"
+                  onClick={() => turnPage(index)}
+                  className="link-quiet mt-1.5 block"
+                  aria-label={`Turn page ${index + 1}`}
                 >
-                  ×
+                  Turn ↻
                 </button>
               </div>
             ))}
@@ -387,16 +432,25 @@ export default function AddRecipeFlow() {
 
           <div className="mt-6 flex flex-col gap-3">
             <button type="button" className="btn-ink" onClick={readPages}>
-              Read {pages.length === 1 ? "this page" : "these pages"}
+              Read {pages.length === 1 ? "this page" : `these ${pages.length} pages`}
             </button>
-            {pages.length < 4 && (
-              <button
-                type="button"
-                className="btn-outline"
-                onClick={() => pageInput.current?.click()}
-              >
-                Add another page
-              </button>
+            {canAddPages && (
+              <>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => cameraInput.current?.click()}
+                >
+                  Photograph another page
+                </button>
+                <button
+                  type="button"
+                  className="link-quiet"
+                  onClick={() => libraryInput.current?.click()}
+                >
+                  Or add from my photos
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -501,9 +555,27 @@ export default function AddRecipeFlow() {
           <CropAdjuster
             dataUrl={crop.image.dataUrl}
             initialBox={crop.box}
-            onUse={(cropped) => void storePagesAndContinue(cropped)}
-            onSkip={() => void storePagesAndContinue(null)}
+            onUse={(cropped) => void acceptCrop(cropped)}
+            onSkip={() => void acceptCrop(null)}
           />
+        </div>
+      )}
+
+      {stage === "book" && (
+        <div className="border-t border-rule pt-8">
+          <p className="eyebrow">Which book?</p>
+          <p className="mt-2 mb-5 text-[0.9375rem] leading-relaxed text-muted">
+            Photograph the cover once and every recipe you log from it lands on the same shelf.
+          </p>
+          <BookPicker
+            value={book}
+            suggestedTitle={reading?.source_title}
+            suggestedAuthor={reading?.source_author}
+            onChange={setBook}
+          />
+          <button type="button" className="btn-ink mt-7 w-full" onClick={() => setStage("form")}>
+            {book ? "Next" : "Skip for now"}
+          </button>
         </div>
       )}
 
@@ -514,6 +586,7 @@ export default function AddRecipeFlow() {
           initialPhotoIds={photoIds}
           initialSourceType={sourceType}
           initialSourceUrl={sourceUrl}
+          initialBook={book}
         />
       )}
 

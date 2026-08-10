@@ -1,6 +1,8 @@
+import { getBook } from "@/lib/books";
 import { sql } from "@/lib/db";
 import { SOURCE_TYPES, TAGS } from "@/lib/taxonomy";
 import type {
+  Book,
   IngredientGroup,
   MethodGroup,
   Recipe,
@@ -137,6 +139,10 @@ export function normalizeInput(body: unknown): Required<RecipeInput> {
     tags,
     cooked_on: cookedOn,
     photo_ids: normalizePhotoIds(input.photo_ids),
+    book_id: (() => {
+      const value = trimmed(input.book_id, 40);
+      return value && UUID.test(value) ? value : null;
+    })(),
   };
 }
 
@@ -151,7 +157,12 @@ const COMMON_COLUMNS = `
     SELECT jsonb_agg(images.photo_id ORDER BY images.position)
     FROM recipe_images images
     WHERE images.recipe_id = r.id
-  ), '[]'::jsonb) as photo_ids
+  ), '[]'::jsonb) as photo_ids,
+  r.book_id,
+  (SELECT jsonb_build_object(
+     'id', shelf.id, 'title', shelf.title, 'author', shelf.author,
+     'cover_photo_id', shelf.cover_photo_id, 'created_at', shelf.created_at)
+   FROM books shelf WHERE shelf.id = r.book_id) as book
 `;
 
 const SELECT_COLUMNS = `${COMMON_COLUMNS}, coalesce(r.method, '[]'::jsonb) as method`;
@@ -162,6 +173,8 @@ function toSummary(row: Record<string, unknown>): RecipeSummary {
     ingredients: (row.ingredients as IngredientGroup[]) ?? [],
     tags: (row.tags as string[]) ?? [],
     photo_ids: (row.photo_ids as string[]) ?? [],
+    book_id: (row.book_id as string | null) ?? null,
+    book: (row.book as Book | null) ?? null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   } as RecipeSummary;
@@ -180,7 +193,7 @@ function toRecipe(row: Record<string, unknown>): Recipe {
  * unrecognised tag simply matches nothing rather than erroring.
  */
 export async function listRecipes(
-  options: { query?: string; tag?: string } = {},
+  options: { query?: string; tag?: string; bookId?: string } = {},
 ): Promise<RecipeSummary[]> {
   const db = sql();
   const conditions: string[] = [];
@@ -195,6 +208,11 @@ export async function listRecipes(
   if (options.tag && VALID_TAGS.has(options.tag)) {
     params.push(JSON.stringify([options.tag]));
     conditions.push(`r.tags @> $${params.length}::jsonb`);
+  }
+
+  if (options.bookId && UUID.test(options.bookId)) {
+    params.push(options.bookId);
+    conditions.push(`r.book_id = $${params.length}`);
   }
 
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -241,7 +259,8 @@ async function replaceImages(recipeId: string, photoIds: string[]): Promise<void
 
 const INSERT_COLUMNS = `
   title, subtitle, servings, prep_time, cook_time, ingredients, method, notes,
-  source_type, source_title, source_author, source_page, source_url, tags, cooked_on
+  source_type, source_title, source_author, source_page, source_url, tags,
+  cooked_on, book_id
 `;
 
 function writeValues(input: Required<RecipeInput>): unknown[] {
@@ -261,14 +280,36 @@ function writeValues(input: Required<RecipeInput>): unknown[] {
     input.source_url,
     JSON.stringify(input.tags),
     input.cooked_on,
+    input.book_id,
   ];
 }
 
-export async function createRecipe(input: Required<RecipeInput>): Promise<Recipe> {
+/**
+ * When a recipe is shelved under a book, the book's title and author are the
+ * truth — copy them onto the recipe's own source columns so the generated
+ * search vector still finds "the Ottolenghi one" without having to join.
+ */
+async function withBookDetails(
+  input: Required<RecipeInput>,
+): Promise<Required<RecipeInput>> {
+  if (!input.book_id) return input;
+  const book = await getBook(input.book_id);
+  if (!book) return { ...input, book_id: null };
+  return {
+    ...input,
+    source_type: "book",
+    source_title: book.title,
+    source_author: book.author,
+  };
+}
+
+export async function createRecipe(rawInput: Required<RecipeInput>): Promise<Recipe> {
+  const input = await withBookDetails(rawInput);
   const db = sql();
   const rows = await db.query(
     `INSERT INTO recipes (${INSERT_COLUMNS})
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14::jsonb, $15)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13,
+             $14::jsonb, $15, $16)
      RETURNING id`,
     writeValues(input),
   );
@@ -290,9 +331,10 @@ export async function createRecipe(input: Required<RecipeInput>): Promise<Recipe
 
 export async function updateRecipe(
   id: string,
-  input: Required<RecipeInput>,
+  rawInput: Required<RecipeInput>,
 ): Promise<Recipe | null> {
   if (!UUID.test(id)) return null;
+  const input = await withBookDetails(rawInput);
   const db = sql();
   const rows = await db.query(
     `UPDATE recipes SET
@@ -300,7 +342,7 @@ export async function updateRecipe(
        ingredients = $7::jsonb, method = $8::jsonb, notes = $9,
        source_type = $10, source_title = $11, source_author = $12,
        source_page = $13, source_url = $14, tags = $15::jsonb, cooked_on = $16,
-       updated_at = now()
+       book_id = $17, updated_at = now()
      WHERE id = $1
      RETURNING id`,
     [id, ...writeValues(input)],

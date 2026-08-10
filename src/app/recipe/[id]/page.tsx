@@ -97,7 +97,43 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
             the point of the log is that you can still get back to the source. */}
         <section className="mt-12 border-t border-rule pt-6">
           <h2 className="eyebrow">Where it's from</h2>
-          {source && <p className="essay mt-2 text-[1.0625rem] leading-relaxed text-ink">{source}</p>}
+
+          {/* A shelved book gets its cover, because that's what you recognise
+              when you're trying to remember which one a recipe came out of. */}
+          {recipe.book ? (
+            <Link href={`/book/${recipe.book.id}`} className="mt-3 flex items-center gap-4">
+              <span className="aspect-[2/3] w-16 shrink-0 overflow-hidden bg-tint">
+                {recipe.book.cover_photo_id ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={`/api/photos/${recipe.book.cover_photo_id}?w=320`}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : null}
+              </span>
+              <span className="min-w-0">
+                <span className="display block text-[1.0625rem] leading-tight text-ink">
+                  {recipe.book.title}
+                </span>
+                {recipe.book.author && (
+                  <span className="mt-0.5 block text-[0.875rem] text-muted">
+                    {recipe.book.author}
+                  </span>
+                )}
+                {recipe.source_page && (
+                  <span className="eyebrow mt-1 block">
+                    Page {recipe.source_page.replace(/^p\.?\s*/i, "")}
+                  </span>
+                )}
+                <span className="link-quiet mt-2 inline-block">Everything from this book</span>
+              </span>
+            </Link>
+          ) : (
+            source && (
+              <p className="essay mt-2 text-[1.0625rem] leading-relaxed text-ink">{source}</p>
+            )
+          )}
           {recipe.source_url && (
             <a
               href={recipe.source_url}
@@ -109,7 +145,7 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
               Open on {hostOf(recipe.source_url)}
             </a>
           )}
-          {!source && !recipe.source_url && (
+          {!source && !recipe.book && !recipe.source_url && (
             <p className="mt-2 text-[0.9375rem] text-muted">Not recorded.</p>
           )}
         </section>

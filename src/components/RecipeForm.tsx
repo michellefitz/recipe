@@ -2,8 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import BookPicker from "@/components/BookPicker";
 import { SOURCE_FIELD_LABELS, SOURCE_LABELS, SOURCE_TYPES, TAGS, TAG_GROUPS } from "@/lib/taxonomy";
 import type {
+  Book,
   IngredientGroup,
   MethodGroup,
   Recipe,
@@ -54,6 +56,7 @@ export default function RecipeForm({
   initialPhotoIds = [],
   initialSourceType = "manual",
   initialSourceUrl = "",
+  initialBook = null,
 }: {
   mode: "create" | "edit";
   recipe?: Recipe;
@@ -61,6 +64,7 @@ export default function RecipeForm({
   initialPhotoIds?: string[];
   initialSourceType?: SourceType;
   initialSourceUrl?: string;
+  initialBook?: Book | null;
 }) {
   const router = useRouter();
   const seed = recipe ?? reading ?? null;
@@ -88,8 +92,10 @@ export default function RecipeForm({
   const [sourceUrl, setSourceUrl] = useState(recipe?.source_url ?? initialSourceUrl);
   const [tags, setTags] = useState<string[]>(recipe?.tags ?? []);
   const [photoIds, setPhotoIds] = useState<string[]>(recipe?.photo_ids ?? initialPhotoIds);
+  const [book, setBook] = useState<Book | null>(recipe?.book ?? initialBook);
 
   const [saving, setSaving] = useState(false);
+  const [turning, setTurning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const labels = SOURCE_FIELD_LABELS[sourceType];
@@ -117,6 +123,32 @@ export default function RecipeForm({
 
   function removePhoto(photoId: string) {
     setPhotoIds((current) => current.filter((id) => id !== photoId));
+  }
+
+  /**
+   * Turning writes a new picture rather than editing the stored one, so the
+   * id changes and every cache that already holds the old orientation is
+   * simply bypassed. Turn four times and you're back where you started.
+   */
+  async function turnPhoto(photoId: string) {
+    setTurning(photoId);
+    setError(null);
+    try {
+      const response = await fetch(`/api/photos/${photoId}/rotate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quarterTurns: 1 }),
+      });
+      if (!response.ok) {
+        setError("Couldn't turn that picture.");
+      } else {
+        const payload = (await response.json()) as { id: string };
+        setPhotoIds((current) => current.map((id) => (id === photoId ? payload.id : id)));
+      }
+    } catch {
+      setError("Couldn't reach the server.");
+    }
+    setTurning(null);
   }
 
   async function onSubmit(event: React.FormEvent) {
@@ -151,6 +183,7 @@ export default function RecipeForm({
       source_url: sourceUrl,
       tags,
       photo_ids: photoIds,
+      book_id: sourceType === "book" ? (book?.id ?? null) : null,
     };
 
     try {
@@ -191,7 +224,7 @@ export default function RecipeForm({
                 <img
                   src={`/api/photos/${photoId}?w=320`}
                   alt=""
-                  className={`aspect-square w-full bg-tint object-cover ${
+                  className={`aspect-square w-full bg-tint object-contain ${
                     index === 0 ? "ring-1 ring-ink" : ""
                   }`}
                 />
@@ -204,17 +237,28 @@ export default function RecipeForm({
                 >
                   ×
                 </button>
-                {index === 0 ? (
-                  <span className="eyebrow mt-1.5 block text-ink">Main</span>
-                ) : (
+                <div className="mt-1.5 flex flex-col items-start gap-1">
+                  {index === 0 ? (
+                    <span className="eyebrow text-ink">Main</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => makeMain(photoId)}
+                      className="link-quiet"
+                    >
+                      Make main
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => makeMain(photoId)}
-                    className="link-quiet mt-1.5 block"
+                    onClick={() => turnPhoto(photoId)}
+                    disabled={turning === photoId}
+                    className="link-quiet"
+                    aria-label="Turn this picture a quarter turn"
                   >
-                    Make main
+                    {turning === photoId ? "Turning…" : "Turn ↻"}
                   </button>
-                )}
+                </div>
               </div>
             ))}
           </div>
@@ -405,20 +449,44 @@ export default function RecipeForm({
           ))}
         </div>
 
-        <div className="mt-5 space-y-5">
-          <div>
-            <label htmlFor="source-title" className="eyebrow block">
-              {labels.title}
-            </label>
-            <input
-              id="source-title"
-              value={sourceTitle}
-              onChange={(event) => setSourceTitle(event.target.value)}
-              className="field mt-1"
-            />
+        {sourceType === "book" ? (
+          <div className="mt-5 space-y-5">
+            <div>
+              <p className="eyebrow mb-3">Which book</p>
+              <BookPicker
+                value={book}
+                suggestedTitle={sourceTitle}
+                suggestedAuthor={sourceAuthor}
+                onChange={setBook}
+              />
+            </div>
+            <div className="w-32">
+              <label htmlFor="source-page" className="eyebrow block">
+                Page
+              </label>
+              <input
+                id="source-page"
+                value={sourcePage}
+                onChange={(event) => setSourcePage(event.target.value)}
+                inputMode="numeric"
+                className="field mt-1"
+              />
+            </div>
           </div>
+        ) : (
+          <div className="mt-5 space-y-5">
+            <div>
+              <label htmlFor="source-title" className="eyebrow block">
+                {labels.title}
+              </label>
+              <input
+                id="source-title"
+                value={sourceTitle}
+                onChange={(event) => setSourceTitle(event.target.value)}
+                className="field mt-1"
+              />
+            </div>
 
-          <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="source-author" className="eyebrow block">
                 {labels.author}
@@ -430,36 +498,22 @@ export default function RecipeForm({
                 className="field mt-1"
               />
             </div>
-            {sourceType === "book" && (
-              <div>
-                <label htmlFor="source-page" className="eyebrow block">
-                  Page
-                </label>
-                <input
-                  id="source-page"
-                  value={sourcePage}
-                  onChange={(event) => setSourcePage(event.target.value)}
-                  inputMode="numeric"
-                  className="field mt-1"
-                />
-              </div>
-            )}
           </div>
+        )}
 
-          <div>
-            <label htmlFor="source-url" className="eyebrow block">
-              Link
-            </label>
-            <input
-              id="source-url"
-              type="url"
-              inputMode="url"
-              value={sourceUrl}
-              onChange={(event) => setSourceUrl(event.target.value)}
-              placeholder="https://"
-              className="field mt-1"
-            />
-          </div>
+        <div className="mt-5">
+          <label htmlFor="source-url" className="eyebrow block">
+            Link
+          </label>
+          <input
+            id="source-url"
+            type="url"
+            inputMode="url"
+            value={sourceUrl}
+            onChange={(event) => setSourceUrl(event.target.value)}
+            placeholder="https://"
+            className="field mt-1"
+          />
         </div>
       </section>
 
