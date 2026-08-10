@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@theme {
+  /*
+   * Warm kitchen paper in OKLCH — oat and flour rather than the mineral greys
+   * of a gallery. Every neutral is tinted faintly toward the accent's hue (~120)
+   * so surfaces and the green cohere instead of sitting side by side.
+   */
+  --color-paper: oklch(97.2% 0.008 95);
+  --color-card: oklch(99.2% 0.004 95);
+  --color-tint: oklch(94% 0.012 95);
+  --color-ink: oklch(24% 0.014 80);
+  --color-ink-soft: oklch(42% 0.014 85);
+  --color-muted: oklch(54% 0.013 90);
+  --color-rule: oklch(88.5% 0.011 95);
+  --color-herb: oklch(46% 0.088 143);
+  --color-ember: oklch(52% 0.13 45);
+
+  --font-grotesk: var(--font-schibsted), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-fraunces), Georgia, "Times New Roman", serif;
+}
+
+html {
+  background-color: var(--color-paper);
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-grotesk);
+  font-kerning: normal;
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Don't let iOS zoom the page when a field takes focus. */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+@layer components {
+  /*
+   * Fraunces carries an optical-size axis, so one font file can be a 40px
+   * masthead with thin strokes and a 17px card title with thick ones. SOFT
+   * rounds the terminals a little; WONK is what gives the serifs their kink.
+   */
+  .masthead {
+    font-family: var(--font-serif);
+    font-weight: 600;
+    font-variation-settings: "SOFT" 30, "WONK" 1;
+    letter-spacing: -0.02em;
+  }
+
+  /* Recipe names: the same face, less wonk, so long titles stay readable. */
+  .display {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-variation-settings: "SOFT" 20, "WONK" 0;
+    letter-spacing: -0.015em;
+  }
+
+  /* The reading face, for notes and the blurb under a title. */
+  .essay {
+    font-family: var(--font-serif);
+    font-weight: 300;
+    font-variation-settings: "SOFT" 0, "WONK" 0;
+  }
+
+  /* Small letterspaced caps — the wayfinding system of the whole layout. */
+  .eyebrow {
+    @apply text-[0.6875rem] font-medium uppercase tracking-[0.16em] text-muted;
+  }
+
+  .rule {
+    @apply border-0 border-t border-rule;
+  }
+
+  /* Underlined fields rather than boxes: fewer edges, calmer page. */
+  .field {
+    @apply w-full border-0 border-b border-rule bg-transparent px-0 py-2.5
+      text-ink outline-none transition-colors placeholder:text-muted/70
+      focus:border-ink;
+  }
+
+  .field-boxed {
+    @apply w-full rounded-none border border-rule bg-card px-3 py-2.5 text-ink
+      outline-none transition-colors placeholder:text-muted/70 focus:border-ink;
+  }
+
+  .btn-ink {
+    @apply inline-flex items-center justify-center gap-2 border border-ink
+      bg-ink px-6 py-3.5 text-[0.75rem] font-medium uppercase
+      tracking-[0.16em] text-paper transition active:scale-[0.98]
+      disabled:border-rule disabled:bg-transparent disabled:text-muted
+      disabled:active:scale-100;
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 border border-rule
+      bg-transparent px-6 py-3.5 text-[0.75rem] font-medium uppercase
+      tracking-[0.16em] text-ink transition active:scale-[0.98]
+      hover:border-ink disabled:opacity-40;
+  }
+
+  .link-quiet {
+    @apply text-[0.75rem] uppercase tracking-[0.12em] text-muted underline
+      decoration-rule underline-offset-4 transition-colors hover:text-ink;
+  }
+
+  /* Tag chips: hairline rectangles, ink fill when chosen. */
+  .chip {
+    @apply border border-rule px-3 py-1.5 text-[0.8125rem] text-ink-soft
+      transition active:scale-95 hover:border-muted;
+  }
+
+  .chip-on {
+    @apply border-herb bg-herb text-paper hover:border-herb;
+  }
+
+  /*
+   * Ingredients and steps are tappable so you can keep your place while
+   * cooking with one hand and a wooden spoon. The target is the whole row,
+   * generously tall, because you are not looking at the screen carefully.
+   */
+  .tickable {
+    @apply w-full cursor-pointer text-left transition-colors;
+  }
+
+  .ticked {
+    @apply text-muted line-through decoration-muted/60;
+  }
+}
